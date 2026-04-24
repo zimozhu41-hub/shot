@@ -9,10 +9,10 @@ const hpBar = document.querySelector("#hpBar");
 const ammoEl = document.querySelector("#ammo");
 const ammoLabel = document.querySelector("#ammoLabel");
 const ammoBar = document.querySelector("#ammoBar");
+const abilityEl = document.querySelector("#ability");
+const abilityBar = document.querySelector("#abilityBar");
 const blueScore = document.querySelector("#blueScore");
 const redScore = document.querySelector("#redScore");
-const weaponButtons = [...document.querySelectorAll(".weapon")];
-const primaryWeaponButton = document.querySelector("#primaryWeapon");
 
 const COLORS = ["#50a7ff", "#ff626f"];
 const state = {
@@ -35,8 +35,9 @@ const state = {
   keys: new Set(),
   fire: false,
   reload: false,
+  ability: false,
+  jump: false,
   primary: "rifle",
-  slot: "primary",
   loadoutLocked: false
 };
 
@@ -119,6 +120,7 @@ function handleServerMessage(message) {
       const previous = previousPlayers[player.index];
       if (player.reloading && !previous?.reloading) playReload("start");
       if (!player.reloading && previous?.reloading) playReload("done");
+      if (player.jumping && !previous?.jumping) playJump();
     }
 
     if (state.winner !== null && state.winner !== previousWinner) playUi("round");
@@ -161,11 +163,11 @@ function bindInput() {
   window.addEventListener("keydown", (event) => {
     initAudio();
     const key = event.key.toLowerCase();
-    if (["w", "a", "s", "d", "r", "1", "2"].includes(key)) event.preventDefault();
+    if (["w", "a", "s", "d", "r", "q", " "].includes(key)) event.preventDefault();
     state.keys.add(key);
 
-    if (key === "1") selectSlot("knife");
-    if (key === "2") selectSlot("primary");
+    if (key === "q") state.ability = true;
+    if (key === " ") state.jump = true;
     if (key === "r") state.reload = true;
   });
 
@@ -190,27 +192,11 @@ function bindInput() {
 
   canvas.addEventListener("contextmenu", (event) => event.preventDefault());
 
-  for (const button of weaponButtons) {
-    button.addEventListener("click", () => {
-      initAudio();
-      selectSlot(button.dataset.slot);
-    });
-  }
 }
 
 function syncLoadoutUi() {
-  const names = { rifle: "步枪", shotgun: "散弹枪", sniper: "狙击枪" };
   for (const button of loadoutButtons) {
     button.classList.toggle("active", button.dataset.primary === state.primary);
-  }
-  primaryWeaponButton.title = names[state.primary] || "主武器";
-}
-
-function selectSlot(slot) {
-  state.slot = slot === "knife" ? "knife" : "primary";
-  playUi("select");
-  for (const button of weaponButtons) {
-    button.classList.toggle("active", button.dataset.slot === state.slot);
   }
 }
 
@@ -225,12 +211,16 @@ function sendInput() {
       right: state.keys.has("d"),
       fire: state.fire,
       reload: state.reload,
-      gun: state.slot === "knife" ? "knife" : state.primary,
+      ability: state.ability,
+      jump: state.jump,
+      gun: state.primary,
       aimX: state.mouse.x,
       aimY: state.mouse.y
     })
   );
   state.reload = false;
+  state.ability = false;
+  state.jump = false;
 }
 
 function updateHud() {
@@ -241,17 +231,13 @@ function updateHud() {
   const hp = Math.max(0, Math.round(you.hp));
   hpEl.textContent = hp;
   hpBar.style.width = `${hp}%`;
-  if (you.gun === "knife") {
-    ammoLabel.textContent = you.invisible ? "隐身" : "刀";
-    ammoEl.textContent = you.speedBoost ? "加速" : "READY";
-    ammoBar.style.width = you.invisible ? "100%" : "0%";
-  } else {
-    ammoLabel.textContent = you.reloading ? "RELOAD" : "AMMO";
-    ammoEl.textContent = you.reloading ? "换弹中" : `${you.ammo} / ${you.magSize}`;
-    ammoBar.style.width = you.reloading
-      ? `${Math.max(4, you.reloadProgress * 100)}%`
-      : `${Math.max(0, (you.ammo / you.magSize) * 100)}%`;
-  }
+  ammoLabel.textContent = you.reloading ? "RELOAD" : "AMMO";
+  ammoEl.textContent = you.reloading ? "换弹中" : `${you.ammo} / ${you.magSize}`;
+  ammoBar.style.width = you.reloading
+    ? `${Math.max(4, you.reloadProgress * 100)}%`
+    : `${Math.max(0, (you.ammo / you.magSize) * 100)}%`;
+  abilityEl.textContent = you.speedBoost ? "加速" : you.invisible ? "隐身" : you.abilityCooldown > 0 ? `${Math.ceil(you.abilityCooldown * 2)}s` : "READY";
+  abilityBar.style.width = you.invisible || you.speedBoost ? "100%" : you.abilityCooldown > 0 ? `${Math.max(8, you.abilityCooldown * 100)}%` : "0%";
   blueScore.textContent = state.players[0]?.score ?? 0;
   redScore.textContent = state.players[1]?.score ?? 0;
 }
@@ -315,31 +301,51 @@ function drawPlayers() {
     const color = COLORS[player.index];
     const hiddenOpponent = player.invisible && player.index !== state.you;
     const alpha = hiddenOpponent ? 0.14 : player.invisible ? 0.48 : 1;
+    const jumpHeight = player.jumping ? Math.sin((player.jumpProgress || 0) * Math.PI) : 0;
+    const bodyScale = 1 + jumpHeight * 0.22;
+
+    if (player.jumping) {
+      ctx.save();
+      ctx.globalAlpha = 0.28 + jumpHeight * 0.22;
+      ctx.strokeStyle = "rgba(159, 200, 255, 0.9)";
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.ellipse(player.x, player.y + 23, 18 + jumpHeight * 15, 7 + jumpHeight * 3, 0, 0, Math.PI * 2);
+      ctx.stroke();
+
+      ctx.strokeStyle = "rgba(238, 246, 243, 0.34)";
+      for (let i = 0; i < 4; i++) {
+        const offset = (i - 1.5) * 8;
+        ctx.beginPath();
+        ctx.moveTo(player.x + offset, player.y + 28);
+        ctx.lineTo(player.x + offset * 0.7, player.y + 42 + jumpHeight * 10);
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
 
     ctx.save();
     ctx.globalAlpha = alpha;
     ctx.translate(player.x, player.y);
     ctx.rotate(player.angle);
+    ctx.scale(bodyScale, bodyScale);
 
     ctx.fillStyle = player.alive ? color : "#647075";
     ctx.beginPath();
     ctx.arc(0, 0, 18, 0, Math.PI * 2);
     ctx.fill();
 
-    if (player.gun === "knife") {
-      ctx.fillStyle = "#d9fff0";
-      ctx.beginPath();
-      ctx.moveTo(8, -4);
-      ctx.lineTo(35, 0);
-      ctx.lineTo(8, 4);
-      ctx.closePath();
-      ctx.fill();
-    } else {
-      ctx.fillStyle = "#101316";
-      ctx.fillRect(5, -5, 30, 10);
-      ctx.fillStyle = player.gun === "sniper" ? "#f2c45b" : player.gun === "shotgun" ? "#ffb36b" : "#edf4f2";
-      ctx.fillRect(16, -2, player.gun === "rifle" ? 30 : player.gun === "shotgun" ? 24 : 40, 4);
-    }
+    ctx.fillStyle = "#101316";
+    ctx.fillRect(5, -5, 30, 10);
+    ctx.fillStyle =
+      player.gun === "sniper"
+        ? "#f2c45b"
+        : player.gun === "shotgun"
+          ? "#ffb36b"
+          : player.gun === "machinegun"
+            ? "#9fc8ff"
+            : "#edf4f2";
+    ctx.fillRect(16, -2, player.gun === "rifle" ? 30 : player.gun === "shotgun" ? 24 : player.gun === "machinegun" ? 34 : 40, 4);
     ctx.restore();
 
     ctx.save();
@@ -351,7 +357,7 @@ function drawPlayers() {
     ctx.strokeStyle = player.index === state.you ? "#ffffff" : "rgba(255,255,255,0.35)";
     ctx.lineWidth = player.index === state.you ? 3 : 1;
     ctx.beginPath();
-    ctx.arc(player.x, player.y, 22, 0, Math.PI * 2);
+    ctx.arc(player.x, player.y, 22 + jumpHeight * 5, 0, Math.PI * 2);
     ctx.stroke();
     ctx.restore();
 
@@ -447,23 +453,36 @@ function drawCrosshair() {
   const you = state.players[state.you];
   if (!you) return;
 
-  if (you.gun === "knife") return;
-
   const moving = Math.hypot(you.vx, you.vy) > 20;
   const gun = state.guns[you.gun];
-  const spread = moving ? 14 + (gun?.moveSpread || 0.3) * 90 : 7;
-  ctx.strokeStyle = moving ? "#ff626f" : "#71db91";
-  ctx.lineWidth = 2;
+  const spread = moving ? 11 + (gun?.moveSpread || 0.3) * 48 : 6;
+  const gap = moving ? 5 : 4;
+  const arm = moving ? 10 : 7;
+  const x = state.mouse.x;
+  const y = state.mouse.y;
+
+  ctx.save();
+  ctx.strokeStyle = moving ? "rgba(255, 98, 111, 0.92)" : "rgba(114, 227, 155, 0.95)";
+  ctx.lineWidth = 1.5;
+  ctx.lineCap = "round";
+  ctx.shadowColor = "rgba(0, 0, 0, 0.55)";
+  ctx.shadowBlur = 3;
   ctx.beginPath();
-  ctx.moveTo(state.mouse.x - spread, state.mouse.y);
-  ctx.lineTo(state.mouse.x - 5, state.mouse.y);
-  ctx.moveTo(state.mouse.x + 5, state.mouse.y);
-  ctx.lineTo(state.mouse.x + spread, state.mouse.y);
-  ctx.moveTo(state.mouse.x, state.mouse.y - spread);
-  ctx.lineTo(state.mouse.x, state.mouse.y - 5);
-  ctx.moveTo(state.mouse.x, state.mouse.y + 5);
-  ctx.lineTo(state.mouse.x, state.mouse.y + spread);
+  ctx.moveTo(x - spread - arm, y);
+  ctx.lineTo(x - spread - gap, y);
+  ctx.moveTo(x + spread + gap, y);
+  ctx.lineTo(x + spread + arm, y);
+  ctx.moveTo(x, y - spread - arm);
+  ctx.lineTo(x, y - spread - gap);
+  ctx.moveTo(x, y + spread + gap);
+  ctx.lineTo(x, y + spread + arm);
   ctx.stroke();
+
+  ctx.fillStyle = moving ? "rgba(255, 98, 111, 0.9)" : "rgba(238, 246, 243, 0.95)";
+  ctx.beginPath();
+  ctx.arc(x, y, 1.8, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
 }
 
 let audioCtx = null;
@@ -484,6 +503,7 @@ function playShot(gun, hit) {
   const settings = {
     rifle: { freq: 620, dur: 0.035, gain: 0.06 },
     shotgun: { freq: 260, dur: 0.12, gain: 0.11 },
+    machinegun: { freq: 700, dur: 0.026, gain: 0.045 },
     sniper: { freq: 190, dur: 0.16, gain: 0.12 }
   }[gun] || { freq: 420, dur: 0.06, gain: 0.07 };
 
@@ -502,6 +522,14 @@ function playReload(kind) {
     tone(360, 0.04, "triangle", 0.045, now);
     tone(520, 0.055, "triangle", 0.04, now + 0.055);
   }
+}
+
+function playJump() {
+  if (!audioCtx) return;
+  const now = audioCtx.currentTime;
+  tone(240, 0.055, "sine", 0.04, now);
+  tone(520, 0.08, "triangle", 0.045, now + 0.035);
+  noise(0.06, 0.025, now + 0.015);
 }
 
 function playUi(kind) {

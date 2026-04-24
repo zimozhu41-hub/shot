@@ -125,29 +125,8 @@ canvas {
   background: var(--gold);
 }
 
-.weapons {
-  position: absolute;
-  left: 50%;
-  bottom: 12px;
-  display: flex;
-  gap: 8px;
-  transform: translateX(-50%);
-}
-
-.weapon {
-  width: 42px;
-  height: 36px;
-  border: 1px solid var(--line);
-  background: rgba(8, 11, 12, 0.52);
-  color: var(--muted);
-  cursor: pointer;
-  backdrop-filter: blur(8px);
-}
-
-.weapon.active {
-  border-color: rgba(114, 227, 155, 0.8);
-  color: var(--text);
-  background: rgba(35, 75, 49, 0.5);
+.track.ability i {
+  background: var(--blue);
 }
 
 .loadout {

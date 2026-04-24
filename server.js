@@ -12,10 +12,12 @@ const WORLD = { width: 1200, height: 720 };
 const PLAYER_RADIUS = 18;
 const PLAYER_SPEED = 230;
 const ROUND_RESET_MS = 2200;
-const KNIFE_INVISIBLE_MS = 2000;
-const KNIFE_SPEED_MS = 1000;
-const KNIFE_SPEED_MULTIPLIER = 1.45;
-const PRIMARY_GUNS = ["rifle", "shotgun", "sniper"];
+const ABILITY_INVISIBLE_MS = 500;
+const ABILITY_SPEED_MS = 500;
+const ABILITY_COOLDOWN_MS = 2000;
+const ABILITY_SPEED_MULTIPLIER = 1.45;
+const JUMP_MS = 500;
+const PRIMARY_GUNS = ["rifle", "shotgun", "machinegun", "sniper"];
 
 const GUNS = {
   rifle: {
@@ -31,6 +33,9 @@ const GUNS = {
   shotgun: {
     name: "散弹枪",
     damage: 12,
+    closeDamage: 20,
+    closeRange: 150,
+    midRange: 300,
     fireMs: 760,
     magSize: 5,
     reloadMs: 1550,
@@ -39,6 +44,16 @@ const GUNS = {
     range: 430,
     pellets: 7,
     pelletSpread: 0.28
+  },
+  machinegun: {
+    name: "机枪",
+    damage: 9,
+    fireMs: 72,
+    magSize: 45,
+    reloadMs: 1850,
+    moveSpread: 0.48,
+    stillSpread: 0.12,
+    range: 760
   },
   sniper: {
     name: "狙击枪",
@@ -253,8 +268,10 @@ function makePlayer(clientId, index, x, y, angle, primary = "rifle") {
     reloadingSince: 0,
     reloadingUntil: 0,
     nextShotAt: 0,
+    abilityReadyAt: 0,
     invisibleUntil: 0,
     speedBoostUntil: 0,
+    jumpUntil: 0,
     alive: true,
     score: 0
   };
@@ -269,6 +286,8 @@ function freshInput() {
     fire: false,
     reload: false,
     gun: null,
+    ability: false,
+    jump: false,
     aimX: 0,
     aimY: 0
   };
@@ -298,21 +317,20 @@ function tickRooms() {
 function updatePlayer(room, player, input, dt, now) {
   if (!player.alive) return;
 
-  const requestedGun = input.gun === "knife" ? "knife" : input.gun === player.primary ? player.primary : player.gun;
-  if (requestedGun !== player.gun) {
-    player.gun = requestedGun;
-    player.reloadingSince = 0;
-    player.reloadingUntil = 0;
-    if (requestedGun === "knife") {
-      player.invisibleUntil = now + KNIFE_INVISIBLE_MS;
-      player.speedBoostUntil = now + KNIFE_SPEED_MS;
-    }
+  if (input.ability && now >= player.abilityReadyAt) {
+    player.abilityReadyAt = now + ABILITY_COOLDOWN_MS;
+    player.invisibleUntil = now + ABILITY_INVISIBLE_MS;
+    player.speedBoostUntil = now + ABILITY_SPEED_MS;
+  }
+
+  if (input.jump && now >= player.jumpUntil) {
+    player.jumpUntil = now + JUMP_MS;
   }
 
   const dx = Number(input.right) - Number(input.left);
   const dy = Number(input.down) - Number(input.up);
   const length = Math.hypot(dx, dy) || 1;
-  const speedMultiplier = now < player.speedBoostUntil ? KNIFE_SPEED_MULTIPLIER : 1;
+  const speedMultiplier = now < player.speedBoostUntil ? ABILITY_SPEED_MULTIPLIER : 1;
   player.vx = (dx / length) * PLAYER_SPEED * speedMultiplier * Number(Boolean(dx || dy));
   player.vy = (dy / length) * PLAYER_SPEED * speedMultiplier * Number(Boolean(dx || dy));
   player.angle = Math.atan2(input.aimY - player.y, input.aimX - player.x);
@@ -341,7 +359,6 @@ function movePlayer(room, player, dx, dy) {
 }
 
 function startReload(player, now) {
-  if (player.gun === "knife") return;
   const gun = GUNS[player.gun];
   if (player.reloadingUntil || player.ammo[player.gun] === gun.magSize) return;
   player.reloadingSince = now;
@@ -356,7 +373,6 @@ function finishReloadIfNeeded(player, now) {
 }
 
 function fire(room, player, now) {
-  if (player.gun === "knife") return;
   const gun = GUNS[player.gun];
   if (now < player.nextShotAt || player.reloadingUntil) return;
   if (player.ammo[player.gun] <= 0) {
@@ -398,12 +414,14 @@ function fireRay(room, player, gun, now, soundId, spread, pellet) {
 
   for (const target of room.players) {
     if (target.index === player.index || !target.alive) continue;
+    if (now < target.jumpUntil) continue;
     const hit = segmentCircle(origin, maxEnd, target.x, target.y, PLAYER_RADIUS);
     if (hit && hit.t < best.t) best = { ...hit, target };
   }
 
   if (best.target) {
-    best.target.hp = Math.max(0, best.target.hp - gun.damage);
+    const damage = calculateDamage(gun, origin, best);
+    best.target.hp = Math.max(0, best.target.hp - damage);
     if (best.target.hp <= 0) {
       best.target.alive = false;
       player.score += 1;
@@ -425,6 +443,17 @@ function fireRay(room, player, gun, now, soundId, spread, pellet) {
     hit: Boolean(best.target),
     at: now
   });
+}
+
+function calculateDamage(gun, origin, hit) {
+  if (!gun.closeDamage || !gun.closeRange || !gun.midRange) return gun.damage;
+
+  const distance = Math.hypot(hit.x - origin.x, hit.y - origin.y);
+  if (distance <= gun.closeRange) return gun.closeDamage;
+  if (distance >= gun.midRange) return gun.damage;
+
+  const falloff = (distance - gun.closeRange) / (gun.midRange - gun.closeRange);
+  return gun.closeDamage + (gun.damage - gun.closeDamage) * falloff;
 }
 
 function resetRound(room) {
@@ -464,6 +493,7 @@ function publicPlayer(player) {
     gun && player.reloadingUntil && player.reloadingSince
       ? clamp(1 - (player.reloadingUntil - now) / gun.reloadMs, 0, 1)
       : 0;
+  const jumpProgress = clamp(1 - (player.jumpUntil - now) / JUMP_MS, 0, 1);
 
   return {
     index: player.index,
@@ -479,8 +509,11 @@ function publicPlayer(player) {
     magSize: gun ? gun.magSize : 0,
     reloading: Boolean(player.reloadingUntil),
     reloadProgress,
+    abilityCooldown: clamp((player.abilityReadyAt - now) / ABILITY_COOLDOWN_MS, 0, 1),
     invisible: now < player.invisibleUntil,
     speedBoost: now < player.speedBoostUntil,
+    jumping: now < player.jumpUntil,
+    jumpProgress,
     alive: player.alive,
     score: player.score
   };
@@ -569,10 +602,7 @@ function handleMessage(client, message) {
   if (message.type !== "input" || !client.roomId || client.playerIndex < 0) return;
   const room = rooms.get(client.roomId);
   if (!room) return;
-  const currentInput = room.inputs[client.playerIndex];
-  const nextGun = message.gun === "knife" || message.gun === room.players[client.playerIndex].primary
-    ? message.gun
-    : currentInput.gun;
+  const player = room.players[client.playerIndex];
 
   room.inputs[client.playerIndex] = {
     up: Boolean(message.up),
@@ -581,7 +611,9 @@ function handleMessage(client, message) {
     right: Boolean(message.right),
     fire: Boolean(message.fire),
     reload: Boolean(message.reload),
-    gun: nextGun,
+    gun: player.primary,
+    ability: Boolean(message.ability),
+    jump: Boolean(message.jump),
     aimX: clamp(Number(message.aimX) || 0, 0, WORLD.width),
     aimY: clamp(Number(message.aimY) || 0, 0, WORLD.height)
   };
