@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>停步射击 2D Duel</title>
+    <link rel="stylesheet" href="/styles.css" />
+  </head>
+  <body>
+    <main class="shell">
+      <section class="arena">
+        <canvas id="game" width="1200" height="720"></canvas>
+
+        <div class="mini-hud">
+          <div class="scoreboard">
+            <div><span>蓝</span><strong id="blueScore">0</strong></div>
+            <div><span>红</span><strong id="redScore">0</strong></div>
+          </div>
+
+          <div class="meters">
+            <div class="meter">
+              <span>HP</span>
+              <strong id="hp">100</strong>
+              <div class="track"><i id="hpBar"></i></div>
+            </div>
+            <div class="meter">
+              <span id="ammoLabel">AMMO</span>
+              <strong id="ammo">8 / 8</strong>
+              <div class="track ammo"><i id="ammoBar"></i></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="weapons" role="group" aria-label="武器选择">
+          <button class="weapon" data-slot="knife" title="刀">1</button>
+          <button class="weapon active" data-slot="primary" id="primaryWeapon" title="主武器">2</button>
+        </div>
+
+        <div id="loadout" class="loadout">
+          <strong>选择主武器</strong>
+          <div class="loadout-options">
+            <button class="loadout-option active" data-primary="rifle">步枪</button>
+            <button class="loadout-option" data-primary="shotgun">散弹枪</button>
+            <button class="loadout-option" data-primary="sniper">狙击枪</button>
+          </div>
+          <button id="startMatch" class="start-match">开始匹配</button>
+        </div>
+
+        <div id="overlay" class="overlay hidden">
+          <strong>等待第二名玩家加入</strong>
+          <span>打开另一个浏览器窗口进入同一地址即可开始</span>
+        </div>
+      </section>
+    </main>
+    <script src="/game.js" type="module"></script>
+  </body>
+</html>
